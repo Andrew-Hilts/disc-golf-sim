@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<title>Disc Golf Simulator</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<main id="stage"><canvas id="view"></canvas>
+  <div id="hud"><div id="title"></div><div id="sub"></div></div>
+  <div id="result" role="status" aria-live="polite"></div>
+  <canvas id="map" aria-label="Overhead view"></canvas>
+  <div id="low">
+  <div id="aimBar"><button id="aimL" aria-label="Aim 1 degree left">&#9664;</button>
+    <label><span>Aim</span><output id="aimOut"></output><input id="aim" type="range" min="-30" max="30" step="0.5" value="0"></label>
+    <button id="aimR" aria-label="Aim 1 degree right">&#9654;</button></div>
+  <div id="metrics"></div></div>
+</main>
+<footer>
+  <button id="menuBtn" aria-expanded="false" aria-controls="menu">Menu</button>
+  <select id="disc" aria-label="Disc"></select>
+  <button id="conn" class="conn"><i></i><span>Connect TechDisc</span></button>
+</footer>
+<div id="scrim" hidden></div>
+<aside id="menu" aria-label="Menu" hidden>
+  <div class="head"><h2>Menu</h2><button id="menuClose">Close</button></div>
+  <nav id="modes"><button data-mode="field">Throw-in</button><button data-mode="putt">Putting</button><button data-mode="round">Round</button></nav>
+  <section id="settings"></section>
+  <section id="card" hidden></section>
+  <section id="prefs"><h2>Settings</h2></section>
+  <section><h2>Test throw <small>no disc needed</small></h2><div id="demo"></div>
+    <button id="throw" class="primary">Throw</button></section>
+</aside>
+<dialog id="dlg"><form method="dialog"><h2>Connect TechDisc</h2>
+  <p>In TechDisc, open settings from your account icon, choose <b>Play API Token</b> and copy it. You need an active Play or Premium plan.</p>
+  <label>Token<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <p class="fine">Saved only in this browser and sent only to TechDisc.</p><p id="connErr" role="alert"></p>
+  <div class="row"><button type="button" id="forget">Disconnect</button><button value="cancel">Close</button><button type="button" id="save" class="primary">Connect</button></div>
+</form></dialog>
+<script src="logic.js"></script><script src="app.js"></script>
+</body></html>
