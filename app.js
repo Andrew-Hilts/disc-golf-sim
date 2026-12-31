@@ -44,7 +44,7 @@ document.querySelectorAll('#modes button').forEach(b => b.onclick = () => {
   cfg.mode = b.dataset.mode; store('dg-settings', cfg);
   if (cfg.mode === 'round' && !round) newRound(); else cancel();
 });
-function cancel() { epoch++; busy = false; $('result').textContent = ''; $('throw').disabled = false; drawSettings(); setup(); }
+function cancel() { epoch++; queue = []; busy = false; $('result').textContent = ''; $('throw').disabled = false; drawSettings(); setup(); }
 function newRound() { round = { n: cfg.holes, hole: 0, left: HOLES[0][0], strokes: 0, putt: null, scores: [] }; cancel(); }
 
 // ---------- Menu and aim ----------
@@ -150,7 +150,7 @@ async function play(shot, getPath) {
 function showMetrics(s, p) {
   const f = (v, u, d = 0) => Number.isFinite(v) ? v.toFixed(d) + u : 'n/a', e = p.at(-1);
   $('metrics').replaceChildren(...[['Speed', f(s.speedMph, ' mph', 1)], ['Spin', f(Math.abs(s.spinRpm), ' rpm')], ['Launch', f(s.launchAngle, '°', 1)],
-    ['Hyzer', f(s.hyzerAngle, '°', 1)], ['Nose', f(s.noseAngle, '°', 1)], ['Wobble', f(s.wobble, '°', 1)], ['Distance', ft(Math.hypot(e.x, e.y) * FT)]]
+    ['Hyzer', f(s.hyzerAngle, '°', 1)], ['Nose', f(s.noseAngle, '°', 1)], ['Wobble', f(s.wobble, '°', 1)], ['Distance', ft(Math.hypot(e.x, e.y) * FT)], ...(s.lateSec >= 10 ? [['Arrived', `${s.lateSec} s after throw`]] : [])]
     .map(([k, v]) => { const d = document.createElement('div'), a = document.createElement('small'), b = document.createElement('b'); a.textContent = k; b.textContent = v; d.append(a, b); return d; }));
 }
 
@@ -180,13 +180,39 @@ async function simulate(shot, signal) {
   if (!r.ok) throw new Error(r.status === 400 ? 'TechDisc could not simulate that throw. Try again.' : problem(r.status));
   return fromApi(await r.json());
 }
+// Throws can reach TechDisc a minute or more after they are made, so never skip ahead to "now".
+// Listening carries on while a throw plays; anything that arrives waits its turn in the queue.
+const LOOKBACK = 5 * 60 * 1000;
+let queue = [], pumping = false, clockOffset = 0;
+async function pump(signal) {
+  if (pumping) return; pumping = true;
+  try {
+    while (queue.length && !signal.aborted) {
+      while (busy) await sleep(100);
+      if (signal.aborted) break;
+      const shot = queue.shift(); if (!shot) break;
+      if (Number.isFinite(shot.speedMph) && shot.speedMph < 10) {
+        $('result').textContent = `Got your throw: ${shot.speedMph.toFixed(1)} mph\nTechDisc needs 10 mph or more to show a flight`; // stays up until the next throw
+        if (queue.length) await sleep(2500);
+        continue;
+      }
+      await play(shot, () => simulate(shot, signal));
+    }
+  } finally { pumping = false; if (signal.aborted && queue.length && link && !link.signal.aborted) pump(link.signal); }
+}
 async function connect() {
   link?.abort(); link = new AbortController(); const { signal } = link;
   status('', 'Connecting...');
+  queue = [];
   let cursor = null, first = true; const seen = new Set();
   while (!signal.aborted) {
     try {
-      if (cursor == null) cursor = await arm(signal);
+      if (first) {
+        const l = await call('/v2/throws/latest', signal); // whatever is already there is old: don't replay it
+        if (l.status === 200) seen.add((await l.json()).id);
+        else if (l.status !== 204) throw Object.assign(new Error(problem(l.status)), { status: l.status, retry: +l.headers.get('Retry-After') });
+      }
+      if (cursor == null) { const now = await arm(signal); clockOffset = now - Date.now(); cursor = now - LOOKBACK; }
       if (first) {
         const r = await call('/v2/discs', signal);
         if (r.ok) { const mine = (await r.json()).filter(d => validFlightNumbers(d.flightNumbers)); discs = [...mine, ...STOCK]; fillDiscs(); }
@@ -195,16 +221,12 @@ async function connect() {
       status('on', 'TechDisc ready');
       const r = await call(`/v2/throws/latest/wait?after_time=${cursor}`, signal);
       if (r.status === 204) continue;
-      if (r.status === 400 || r.status === 404) { cursor = null; await sleep(1000); continue; }
+      if (r.status === 400 || r.status === 404) { cursor = null; await sleep(5000); continue; }
       if (!r.ok) throw Object.assign(new Error(problem(r.status)), { status: r.status, retry: +r.headers.get('Retry-After') });
-      const shot = await r.json(); cursor = shot.throwTime;
+      const shot = await r.json(); cursor = shot.throwTime; // continue from this throw, not from the current time
       if (seen.has(shot.id)) continue; seen.add(shot.id);
-      if (busy) continue;
-      if (Number.isFinite(shot.speedMph) && shot.speedMph < 10) {
-        $('result').textContent = `Got your throw: ${shot.speedMph.toFixed(1)} mph\nTechDisc needs 10 mph or more to show a flight`; continue; // stays up until the next throw
-      }
-      await play(shot, () => simulate(shot, signal));
-      cursor = null; // ignore throws made while the last one was playing
+      shot.lateSec = Math.round((Date.now() + clockOffset - shot.throwTime) / 1000);
+      queue.push(shot); pump(signal);
     } catch (e) {
       if (signal.aborted) return;
       if (e.status === 401 || e.status === 403) { status('bad', 'Reconnect TechDisc'); $('connErr').textContent = e.message; return; }
